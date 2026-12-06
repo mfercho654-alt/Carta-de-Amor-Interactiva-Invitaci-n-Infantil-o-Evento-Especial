@@ -1,0 +1,6 @@
+{
+  "name": "FerGo Studio QR",
+  "description": "Plataforma interactiva multilingüe (ES/FR/EN) para crear y compartir cartas de amor, invitaciones de fiesta infantil y celebraciones especiales con enlace único y código QR.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

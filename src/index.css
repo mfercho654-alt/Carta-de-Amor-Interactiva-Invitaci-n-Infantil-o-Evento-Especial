@@ -1,0 +1,127 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --paper-cream: #F4F1EA;
+    --paper-surface: #FAF8F3;
+    --paper-envelope: #EAE3D5;
+    --ink-primary: #2B211E;
+    --ink-muted: #6C5A53;
+    --wax-burgundy: #7A2E2E;
+    --wax-burgundy-dark: #5B1E1E;
+    --font-editorial: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+    --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  html {
+    font-family: var(--font-ui);
+    background-color: var(--paper-cream);
+    color: var(--ink-primary);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #F4F1EA;
+    color: #2B211E;
+    overflow-x: hidden;
+  }
+}
+
+.font-editorial {
+  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+}
+
+.font-ui {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* Subtle archival paper vignette & texture */
+.paper-grain-bg {
+  background-color: #F4F1EA;
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(122, 46, 46, 0.03) 0%, transparent 45%),
+    radial-gradient(circle at 85% 78%, rgba(43, 33, 30, 0.035) 0%, transparent 50%);
+}
+
+/* Softly feathered photograph edges melting into warm cream background */
+.photo-feather {
+  mask-image: radial-gradient(
+    ellipse 86% 84% at 50% 50%,
+    rgba(0, 0, 0, 1) 56%,
+    rgba(0, 0, 0, 0.65) 78%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 86% 84% at 50% 50%,
+    rgba(0, 0, 0, 1) 56%,
+    rgba(0, 0, 0, 0.65) 78%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+@keyframes gentle-heartbeat {
+  0%, 100% {
+    transform: scale(1);
+  }
+  18% {
+    transform: scale(1.12);
+  }
+  32% {
+    transform: scale(1.02);
+  }
+  46% {
+    transform: scale(1.08);
+  }
+  65% {
+    transform: scale(1);
+  }
+}
+
+.animate-heartbeat {
+  animation: gentle-heartbeat 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@keyframes cassette-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-reel {
+  animation: cassette-spin 3.2s linear infinite;
+}
+
+.animate-reel-paused {
+  animation: cassette-spin 3.2s linear infinite;
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-heartbeat,
+  .animate-reel {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #qr-printable-card,
+  #qr-printable-card * {
+    visibility: visible;
+  }
+  #qr-printable-card {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    box-shadow: none !important;
+  }
+}
