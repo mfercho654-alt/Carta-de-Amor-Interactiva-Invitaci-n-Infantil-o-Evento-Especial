@@ -17,7 +17,6 @@ import {useEffect, useState} from 'react';
 import {formatSpecialDate} from '../i18n/translations';
 import type {UITranslations} from '../i18n/translations';
 import type {
-  AuthStatusResponse,
   CreationData,
   CreationTheme,
   SupportedLang,
@@ -30,10 +29,21 @@ import {
   isSafeOptionalHttpsUrl,
 } from '../types/letter';
 
+const STRIPE_BUY_ACCESS_URL =
+  'https://buy.stripe.com/00weVd9hJ4KL05K8uK6g805';
+
 export interface AuthSession {
   token: string;
-  role: 'admin' | 'item';
+  role: 'admin' | 'client' | 'item';
+  clientId?: string;
+  clientLabel?: string;
   scopeId?: string;
+}
+
+interface ClientCodeSummary {
+  id: string;
+  label: string;
+  createdAt: string;
 }
 
 interface CreatorStudioModalProps {
@@ -223,11 +233,7 @@ export function CreatorStudioModal({
   onSelectCreation,
   t,
 }: CreatorStudioModalProps) {
-  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
-  const [authTab, setAuthTab] = useState<'admin' | 'item'>('admin');
-  const [itemSlugInput, setItemSlugInput] = useState(currentCreation.id);
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [accessCode, setAccessCode] = useState('');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
@@ -237,12 +243,21 @@ export function CreatorStudioModal({
   const [newEditPassword, setNewEditPassword] = useState('');
   const [clearEditPassword, setClearEditPassword] = useState(false);
 
+  const [clientCodes, setClientCodes] = useState<ClientCodeSummary[]>([]);
+  const [newClientLabel, setNewClientLabel] = useState('');
+  const [newClientCode, setNewClientCode] = useState('');
+  const [clientCodeMsg, setClientCodeMsg] = useState('');
+  const [clientCodeErr, setClientCodeErr] = useState('');
+
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saveSuccess, setSaveSuccess] = useState('');
 
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedLink, setCopiedLink] = useState(false);
+
+  const canManageAllThemes =
+    authSession?.role === 'admin' || authSession?.role === 'client';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -251,10 +266,10 @@ export function CreatorStudioModal({
     setSaveSuccess('');
     setNewEditPassword('');
     setClearEditPassword(false);
-    setItemSlugInput(currentCreation.id);
+    setClientCodeErr('');
+    setClientCodeMsg('');
 
     if (authSession?.role === 'item' && authSession.scopeId) {
-      // Fetch scoped item
       fetch(`/api/creations/${authSession.scopeId}`)
         .then((res) => res.json())
         .then((data: {creation?: CreationData}) => {
@@ -264,20 +279,21 @@ export function CreatorStudioModal({
           }
         })
         .catch(() => {});
+      setIsNewMode(false);
+    } else if (authSession?.role === 'client' && currentCreation.isSample) {
+      // For verified clients, opening while previewing a built-in sample starts an editable copy of that theme
+      const fresh = createBlankDraft(activeLang, currentCreation.theme);
+      setDraft(fresh);
+      setIsNewMode(true);
     } else {
       setDraft(currentCreation);
+      setIsNewMode(false);
     }
-    setIsNewMode(false);
+  }, [isOpen, currentCreation, authSession, activeLang]);
 
-    fetch('/api/auth/status')
-      .then((res) => res.json())
-      .then((data: AuthStatusResponse) => setAuthStatus(data))
-      .catch(() => setAuthStatus({configured: true, mode: 'env'}));
-  }, [isOpen, currentCreation, authSession]);
-
-  // Fetch all creations when signed in as admin
+  // Fetch creations when signed in as admin or client
   useEffect(() => {
-    if (!isOpen || !authSession || authSession.role !== 'admin') return;
+    if (!isOpen || !authSession || !canManageAllThemes) return;
     fetch('/api/creations', {
       headers: {
         Authorization: `Bearer ${authSession.token}`,
@@ -294,7 +310,22 @@ export function CreatorStudioModal({
         }
       })
       .catch(() => {});
-  }, [isOpen, authSession, onLogout]);
+
+    if (authSession.role === 'admin') {
+      fetch('/api/client-codes', {
+        headers: {
+          Authorization: `Bearer ${authSession.token}`,
+        },
+      })
+        .then(async (res) => {
+          if (res.ok) {
+            const data = (await res.json()) as {clientCodes: ClientCodeSummary[]};
+            setClientCodes(data.clientCodes || []);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isOpen, authSession, canManageAllThemes, onLogout]);
 
   const shareableUrl =
     typeof window !== 'undefined'
@@ -322,80 +353,42 @@ export function CreatorStudioModal({
   const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    const trimmedCode = accessCode.trim();
+    if (!trimmedCode) {
+      setAuthError(t.clientInvalidCodeError);
+      return;
+    }
+
     setAuthLoading(true);
     try {
-      if (authTab === 'item') {
-        const slug = itemSlugInput.trim().toLowerCase();
-        const res = await fetch(`/api/creations/${encodeURIComponent(slug)}/auth`, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({password}),
-        });
-        const data = (await res.json()) as {
-          token?: string;
-          scopeId?: string;
-          creation?: CreationData;
-          error?: string;
-        };
-        if (!res.ok || !data.token || !data.creation) {
-          setAuthError(data.error || 'Invalid credentials for this creation.');
-          setAuthLoading(false);
-          return;
-        }
-        setPassword('');
-        setDraft(data.creation);
-        setSavedList([data.creation]);
-        onAuthSuccess({
-          token: data.token,
-          role: 'item',
-          scopeId: data.scopeId,
-        });
-        setAuthLoading(false);
+      const res = await fetch('/api/verify-code', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({code: trimmedCode}),
+      });
+      const data = (await res.json()) as {
+        valid?: boolean;
+        token?: string;
+        role?: 'admin' | 'client' | 'item';
+        clientId?: string;
+        clientLabel?: string;
+        scopeId?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.valid || !data.token || !data.role) {
+        setAuthError(data.error || t.clientInvalidCodeError);
         return;
       }
-
-      if (authStatus?.mode === 'unclaimed') {
-        if (password.length < 8) {
-          setAuthError('Minimum 8 characters required.');
-          setAuthLoading(false);
-          return;
-        }
-        if (password !== confirmPassword) {
-          setAuthError('Passwords do not match.');
-          setAuthLoading(false);
-          return;
-        }
-        const res = await fetch('/api/auth/setup', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({password}),
-        });
-        const data = (await res.json()) as {token?: string; error?: string};
-        if (!res.ok || !data.token) {
-          setAuthError(data.error || 'Could not configure password.');
-          setAuthLoading(false);
-          return;
-        }
-        setPassword('');
-        setConfirmPassword('');
-        onAuthSuccess({token: data.token, role: 'admin'});
-      } else {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({password}),
-        });
-        const data = (await res.json()) as {token?: string; error?: string};
-        if (!res.ok || !data.token) {
-          setAuthError(data.error || 'Invalid credentials.');
-          setAuthLoading(false);
-          return;
-        }
-        setPassword('');
-        onAuthSuccess({token: data.token, role: 'admin'});
-      }
+      setAccessCode('');
+      onAuthSuccess({
+        token: data.token,
+        role: data.role,
+        clientId: data.clientId,
+        clientLabel: data.clientLabel,
+        scopeId: data.scopeId,
+      });
     } catch {
-      setAuthError('Connection error.');
+      setAuthError(t.clientConnectionError);
     } finally {
       setAuthLoading(false);
     }
@@ -415,8 +408,70 @@ export function CreatorStudioModal({
     setSaveSuccess('');
     setNewEditPassword('');
     setClearEditPassword(false);
+    if (authSession?.role === 'client' && item.isSample) {
+      // Clone sample into a fresh editable draft for the client
+      const blank = createBlankDraft(item.defaultLang, item.theme);
+      setDraft({
+        ...item,
+        id: blank.id,
+        isSample: false,
+      });
+      setIsNewMode(true);
+      return;
+    }
     setDraft(item);
     setIsNewMode(false);
+  };
+
+  const handleCreateClientCode = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!authSession || authSession.role !== 'admin') return;
+    setClientCodeErr('');
+    setClientCodeMsg('');
+    try {
+      const res = await fetch('/api/client-codes', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authSession.token}`,
+        },
+        body: JSON.stringify({
+          label: newClientLabel.trim(),
+          code: newClientCode.trim(),
+        }),
+      });
+      const data = (await res.json()) as {
+        clientCode?: ClientCodeSummary;
+        error?: string;
+      };
+      if (!res.ok || !data.clientCode) {
+        setClientCodeErr(data.error || 'Error creating client key.');
+        return;
+      }
+      setClientCodes((prev) => [data.clientCode!, ...prev]);
+      setNewClientLabel('');
+      setNewClientCode('');
+      setClientCodeMsg(`Clave asignada para ${data.clientCode.label}.`);
+    } catch {
+      setClientCodeErr(t.clientConnectionError);
+    }
+  };
+
+  const handleDeleteClientCode = async (id: string) => {
+    if (!authSession || authSession.role !== 'admin') return;
+    try {
+      const res = await fetch(`/api/client-codes/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${authSession.token}`,
+        },
+      });
+      if (res.ok) {
+        setClientCodes((prev) => prev.filter((c) => c.id !== id));
+      }
+    } catch {
+      // noop
+    }
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -511,7 +566,7 @@ export function CreatorStudioModal({
   };
 
   const handleDelete = async () => {
-    if (!authSession || authSession.role !== 'admin' || draft.isSample || isNewMode) {
+    if (!authSession || !canManageAllThemes || draft.isSample || isNewMode) {
       return;
     }
     setSaveError('');
@@ -609,10 +664,10 @@ export function CreatorStudioModal({
             <Lock className="w-4 h-4 text-[#7A2E2E]" aria-hidden="true" />
             <h2 className="font-editorial text-2xl font-semibold text-[#2B211E]">
               {authSession
-                ? t.creatorStudioTitle
-                : authTab === 'admin' && authStatus?.mode === 'unclaimed'
-                  ? t.creatorSetupTitle
-                  : t.creatorAuthTitle}
+                ? authSession.clientLabel && authSession.role === 'client'
+                  ? `${t.creatorStudioTitle} · ${authSession.clientLabel}`
+                  : t.creatorStudioTitle
+                : t.clientAuthTitle}
             </h2>
           </div>
 
@@ -638,116 +693,59 @@ export function CreatorStudioModal({
           </div>
         </div>
 
-        {/* Auth Gate */}
+        {/* Auth Gate — Acceso Cliente únicamente */}
         {!authSession ? (
           <div className="max-w-md mx-auto px-6 py-10 space-y-6">
-            {/* Switch between Admin Access and Individual Creation Key */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EAE3D5] border border-[#2B211E]/12">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('admin');
-                  setAuthError('');
-                }}
-                className={`min-h-[38px] px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  authTab === 'admin'
-                    ? 'bg-[#FAF8F3] text-[#2B211E] shadow-xs'
-                    : 'text-[#6C5A53] hover:text-[#2B211E]'
-                }`}
-              >
-                {t.creatorAuthAdminTab}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('item');
-                  setAuthError('');
-                }}
-                className={`min-h-[38px] px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  authTab === 'item'
-                    ? 'bg-[#FAF8F3] text-[#2B211E] shadow-xs'
-                    : 'text-[#6C5A53] hover:text-[#2B211E]'
-                }`}
-              >
-                {t.creatorAuthItemTab}
-              </button>
+            <p className="text-sm leading-relaxed text-[#6C5A53]">
+              {t.clientAuthDesc}
+            </p>
+
+            {/* Opción 1: Comprar acceso ($19.99 CAD) */}
+            <a
+              href={STRIPE_BUY_ACCESS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full inline-flex items-center justify-center gap-2 min-h-[48px] rounded-md bg-[#7A2E2E] px-5 py-3 text-sm font-semibold tracking-wide text-[#FAF8F3] shadow-sm hover:bg-[#652424] transition-colors"
+            >
+              <span>{t.clientBuyAccessBtn}</span>
+              <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
+            </a>
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-[#2B211E]/15" />
+              <span className="mx-3 shrink-0 text-[11px] font-medium uppercase tracking-wider text-[#6C5A53]">
+                {t.clientOrDivider}
+              </span>
+              <div className="flex-grow border-t border-[#2B211E]/15" />
             </div>
 
+            {/* Opción 2: Ingresar clave única */}
             <form onSubmit={handleAuthSubmit} className="space-y-4">
-              <p className="text-sm leading-relaxed text-[#6C5A53]">
-                {authTab === 'item'
-                  ? t.creatorItemLoginDesc
-                  : authStatus?.mode === 'unclaimed'
-                    ? t.creatorSetupDesc
-                    : t.creatorLoginDesc}
-              </p>
-
-              {authTab === 'item' && (
-                <div>
-                  <label
-                    htmlFor="item-slug-input"
-                    className="block text-xs font-medium uppercase tracking-wider text-[#6C5A53] mb-1.5"
-                  >
-                    {t.creatorSlugLabel}
-                  </label>
-                  <input
-                    id="item-slug-input"
-                    type="text"
-                    required
-                    value={itemSlugInput}
-                    onChange={(e) => setItemSlugInput(e.target.value)}
-                    placeholder="greg-cris"
-                    className="w-full min-h-[44px] rounded border border-[#2B211E]/25 bg-[#FAF8F3] px-3.5 py-2 text-sm text-[#2B211E] focus:outline-none focus:ring-2 focus:ring-[#7A2E2E]"
-                  />
-                </div>
-              )}
-
               <div>
                 <label
-                  htmlFor="creator-password"
+                  htmlFor="client-access-code"
                   className="block text-xs font-medium uppercase tracking-wider text-[#6C5A53] mb-1.5"
                 >
-                  {t.creatorPasswordLabel}
+                  {t.clientAccessCodeLabel}
                 </label>
                 <input
-                  id="creator-password"
-                  type="password"
+                  id="client-access-code"
+                  type="text"
                   required
-                  autoComplete={
-                    authTab === 'admin' && authStatus?.mode === 'unclaimed'
-                      ? 'new-password'
-                      : 'current-password'
-                  }
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full min-h-[44px] rounded border border-[#2B211E]/25 bg-[#FAF8F3] px-3.5 py-2 text-sm text-[#2B211E] focus:outline-none focus:ring-2 focus:ring-[#7A2E2E]"
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={t.clientAccessCodePlaceholder}
+                  value={accessCode}
+                  onChange={(e) => setAccessCode(e.target.value)}
+                  className="w-full min-h-[46px] rounded border border-[#2B211E]/25 bg-[#FAF8F3] px-3.5 py-2 font-mono text-sm tracking-wide text-[#2B211E] placeholder:text-[#6C5A53]/60 focus:outline-none focus:ring-2 focus:ring-[#7A2E2E]"
                 />
               </div>
-
-              {authTab === 'admin' && authStatus?.mode === 'unclaimed' && (
-                <div>
-                  <label
-                    htmlFor="creator-password-confirm"
-                    className="block text-xs font-medium uppercase tracking-wider text-[#6C5A53] mb-1.5"
-                  >
-                    {t.creatorConfirmPasswordLabel}
-                  </label>
-                  <input
-                    id="creator-password-confirm"
-                    type="password"
-                    required
-                    autoComplete="new-password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full min-h-[44px] rounded border border-[#2B211E]/25 bg-[#FAF8F3] px-3.5 py-2 text-sm text-[#2B211E] focus:outline-none focus:ring-2 focus:ring-[#7A2E2E]"
-                  />
-                </div>
-              )}
 
               {authError && (
                 <p
                   role="alert"
-                  className="text-xs font-medium text-[#7A2E2E] bg-[#7A2E2E]/10 border border-[#7A2E2E]/25 rounded px-3 py-2"
+                  className="text-xs font-medium text-[#7A2E2E] bg-[#7A2E2E]/10 border border-[#7A2E2E]/25 rounded px-3.5 py-2.5"
                 >
                   {authError}
                 </p>
@@ -756,15 +754,9 @@ export function CreatorStudioModal({
               <button
                 type="submit"
                 disabled={authLoading}
-                className="w-full min-h-[46px] rounded-md bg-[#7A2E2E] text-[#FAF8F3] text-sm font-medium tracking-wide hover:bg-[#652424] disabled:opacity-60 transition-colors cursor-pointer"
+                className="w-full min-h-[46px] rounded-md border border-[#2B211E] bg-[#2B211E] text-[#FAF8F3] text-sm font-medium tracking-wide hover:bg-[#3F312D] disabled:opacity-60 transition-colors cursor-pointer"
               >
-                {authLoading
-                  ? '...'
-                  : authTab === 'item'
-                    ? t.creatorUnlockItemBtn
-                    : authStatus?.mode === 'unclaimed'
-                      ? t.creatorSetPasswordBtn
-                      : t.creatorUnlockBtn}
+                {authLoading ? t.clientVerifyingBtn : t.clientVerifyBtn}
               </button>
             </form>
           </div>
@@ -772,37 +764,54 @@ export function CreatorStudioModal({
           /* Authenticated Studio */
           <div className="p-5 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-7">
             <form onSubmit={handleSave} className="lg:col-span-7 space-y-6">
-              {/* Saved Creations Selector (Admin sees all + New; Item owner sees scoped card) */}
-              <div className="flex flex-wrap items-center gap-2 pb-4 border-b border-[#2B211E]/12">
-                {savedList.map((item) => {
-                  const selected = !isNewMode && item.id === draft.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handlePickExisting(item)}
-                      className={`min-h-[36px] px-3 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        selected
-                          ? 'bg-[#2B211E] text-[#FAF8F3] border-[#2B211E]'
-                          : 'bg-[#FAF8F3] text-[#2B211E] border-[#2B211E]/20 hover:border-[#7A2E2E]'
-                      }`}
-                    >
-                      {item.coupleNames} ({item.id})
-                    </button>
-                  );
-                })}
+              {/* Quick-Start New Creation across all 3 Themes */}
+              {canManageAllThemes && (
+                <div className="space-y-3 pb-4 border-b border-[#2B211E]/12">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] uppercase tracking-wider font-medium text-[#6C5A53] mr-1">
+                      {t.clientThemeStarterHint}
+                    </span>
+                    {(['love', 'kids', 'celebration'] as CreationTheme[]).map((themeOption) => (
+                      <button
+                        key={themeOption}
+                        type="button"
+                        onClick={() => handleStartNew(themeOption)}
+                        className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          isNewMode && draft.theme === themeOption
+                            ? 'bg-[#7A2E2E] text-[#FAF8F3] border-[#7A2E2E]'
+                            : 'border-[#7A2E2E]/35 bg-[#FAF8F3] text-[#7A2E2E] hover:bg-[#7A2E2E] hover:text-[#FAF8F3]'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{t.themes[themeOption]}</span>
+                      </button>
+                    ))}
+                  </div>
 
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => handleStartNew(draft.theme)}
-                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded border border-[#7A2E2E]/40 bg-[#FAF8F3] text-xs font-medium text-[#7A2E2E] hover:bg-[#7A2E2E] hover:text-[#FAF8F3] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{t.creatorNewLetterBtn}</span>
-                  </button>
-                )}
-              </div>
+                  {/* Saved Creations & Templates Selector */}
+                  {savedList.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {savedList.map((item) => {
+                        const selected = !isNewMode && item.id === draft.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handlePickExisting(item)}
+                            className={`min-h-[34px] px-3 py-1 rounded text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                              selected
+                                ? 'bg-[#2B211E] text-[#FAF8F3] border-[#2B211E]'
+                                : 'bg-[#FAF8F3] text-[#2B211E] border-[#2B211E]/20 hover:border-[#7A2E2E]'
+                            }`}
+                          >
+                            {item.coupleNames} ({item.id})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Core Metadata: Slug, Theme, Default Language */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1546,7 +1555,7 @@ export function CreatorStudioModal({
                   {saving ? t.creatorSaving : t.creatorSaveBtn}
                 </button>
 
-                {isAdmin && !isNewMode && !draft.isSample && (
+                {canManageAllThemes && !isNewMode && !draft.isSample && (
                   <button
                     type="button"
                     onClick={handleDelete}
@@ -1652,6 +1661,82 @@ export function CreatorStudioModal({
                   </button>
                 </div>
               </div>
+
+              {/* Admin-only Per-Client Access Key Manager */}
+              {isAdmin && (
+                <div className="rounded-lg border border-[#2B211E]/15 bg-[#FAF8F3] p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#7A2E2E]">
+                    <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{t.clientCodesManagerTitle}</span>
+                  </div>
+
+                  <form onSubmit={handleCreateClientCode} className="space-y-2">
+                    <input
+                      type="text"
+                      required
+                      value={newClientLabel}
+                      onChange={(e) => setNewClientLabel(e.target.value)}
+                      placeholder={t.clientCodesLabelPlaceholder}
+                      className="w-full min-h-[38px] rounded border border-[#2B211E]/20 bg-[#F4F1EA] px-3 text-xs"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        minLength={6}
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={newClientCode}
+                        onChange={(e) => setNewClientCode(e.target.value)}
+                        placeholder={t.clientCodesCodePlaceholder}
+                        className="flex-1 min-h-[38px] rounded border border-[#2B211E]/20 bg-[#F4F1EA] px-3 font-mono text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="min-h-[38px] px-3.5 rounded bg-[#7A2E2E] text-[#FAF8F3] text-xs font-medium hover:bg-[#652424] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {t.clientCodesCreateBtn}
+                      </button>
+                    </div>
+                  </form>
+
+                  {clientCodeErr && (
+                    <p role="alert" className="text-[11px] text-[#7A2E2E]">
+                      {clientCodeErr}
+                    </p>
+                  )}
+                  {clientCodeMsg && (
+                    <p role="status" className="text-[11px] text-[#2B211E]">
+                      {clientCodeMsg}
+                    </p>
+                  )}
+
+                  {clientCodes.length === 0 ? (
+                    <p className="text-xs text-[#6C5A53]">{t.clientCodesEmpty}</p>
+                  ) : (
+                    <ul className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {clientCodes.map((c) => (
+                        <li
+                          key={c.id}
+                          className="flex items-center justify-between gap-2 rounded border border-[#2B211E]/10 bg-[#F4F1EA] px-3 py-1.5 text-xs"
+                        >
+                          <span className="font-medium text-[#2B211E] truncate">
+                            {c.label}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteClientCode(c.id)}
+                            aria-label={t.creatorDeleteBtn}
+                            className="p-1 text-[#6C5A53] hover:text-[#7A2E2E] cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </aside>
           </div>
         )}

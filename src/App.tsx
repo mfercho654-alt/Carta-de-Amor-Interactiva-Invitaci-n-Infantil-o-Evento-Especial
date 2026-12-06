@@ -1,3 +1,4 @@
+import {KeyRound} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {CelebrationExperience} from './components/CelebrationExperience';
@@ -287,13 +288,20 @@ export default function App() {
       'font-editorial italic text-xl sm:text-2xl text-[#D4AF37] whitespace-nowrap shrink-0';
   }
 
+  const clientBtnClass =
+    creation.theme === 'celebration'
+      ? 'border-[#D4AF37]/30 bg-[#1A1D25]/90 text-[#E6D6A2] hover:border-[#D4AF37] hover:text-[#F5EFE6] focus-visible:ring-[#D4AF37]'
+      : creation.theme === 'kids'
+        ? 'border-[#0284C7]/25 bg-white/90 text-[#0284C7] hover:border-[#0284C7] hover:bg-sky-50 focus-visible:ring-[#0284C7]'
+        : 'border-[#2B211E]/18 bg-[#FAF8F3]/90 text-[#6C5A53] hover:border-[#7A2E2E] hover:text-[#7A2E2E] focus-visible:ring-[#7A2E2E]';
+
   return (
     <div className={shellClass}>
-      {/* Top Bar: Brand + Theme Switcher (when previewing samples) + Language Switcher */}
-      <header className="w-full max-w-5xl mx-auto px-5 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-4">
+      {/* Top Bar: Brand + Theme Switcher + Language Switcher + Discreet Acceso Cliente */}
+      <header className="w-full max-w-5xl mx-auto px-5 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-3">
         <span className={brandClass}>{t.brandName}</span>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 sm:gap-3">
           {(!hasExplicitSlug || creation.isSample) && (
             <ThemeSwitcher
               activeTheme={creation.theme}
@@ -306,6 +314,17 @@ export default function App() {
             onChange={handleLanguageChange}
             theme={creation.theme}
           />
+          <button
+            type="button"
+            onClick={() => setCreatorOpen(true)}
+            aria-label={t.headerClientAccessBtn}
+            className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-md border text-xs font-medium backdrop-blur-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 ${clientBtnClass}`}
+          >
+            <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              {authSession ? t.headerClientUnlockedBtn : t.headerClientAccessBtn}
+            </span>
+          </button>
         </div>
       </header>
 

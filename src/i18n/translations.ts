@@ -55,19 +55,24 @@ export interface UITranslations {
   rsvpGuestsUnit: string;
   footerCreatorButton: string;
   footerNote: string;
-  creatorAuthTitle: string;
-  creatorAuthAdminTab: string;
-  creatorAuthItemTab: string;
-  creatorSetupTitle: string;
-  creatorSetupDesc: string;
-  creatorLoginDesc: string;
-  creatorItemLoginDesc: string;
-  creatorSlugLabel: string;
-  creatorPasswordLabel: string;
-  creatorConfirmPasswordLabel: string;
-  creatorUnlockBtn: string;
-  creatorUnlockItemBtn: string;
-  creatorSetPasswordBtn: string;
+  headerClientAccessBtn: string;
+  headerClientUnlockedBtn: string;
+  clientAuthTitle: string;
+  clientAuthDesc: string;
+  clientBuyAccessBtn: string;
+  clientOrDivider: string;
+  clientAccessCodeLabel: string;
+  clientAccessCodePlaceholder: string;
+  clientVerifyBtn: string;
+  clientVerifyingBtn: string;
+  clientInvalidCodeError: string;
+  clientConnectionError: string;
+  clientThemeStarterHint: string;
+  clientCodesManagerTitle: string;
+  clientCodesLabelPlaceholder: string;
+  clientCodesCodePlaceholder: string;
+  clientCodesCreateBtn: string;
+  clientCodesEmpty: string;
   creatorLogoutBtn: string;
   creatorStudioTitle: string;
   creatorNewLetterBtn: string;
@@ -155,24 +160,29 @@ export const TRANSLATIONS: Record<SupportedLang, UITranslations> = {
     rsvpSuccessMsg: '¡Confirmación registrada! Qué alegría contar contigo.',
     rsvpListTitle: 'Mensajes y confirmaciones',
     rsvpGuestsUnit: 'personas',
-    footerCreatorButton: 'Crear / Editar',
+    footerCreatorButton: 'Acceso Cliente',
     footerNote: 'Estudio Interactivo QR',
-    creatorAuthTitle: 'Acceso al Estudio Creador',
-    creatorAuthAdminTab: 'Administrador',
-    creatorAuthItemTab: 'Clave de carta/evento',
-    creatorSetupTitle: 'Configurar contraseña de administrador',
-    creatorSetupDesc:
-      'Crea una contraseña de acceso para proteger la creación y administración de cartas e invitaciones.',
-    creatorLoginDesc:
-      'Ingresa la contraseña o token de administrador validado por el servidor para crear o editar cualquier proyecto.',
-    creatorItemLoginDesc:
-      'Ingresa el identificador (slug) y la clave individual asignada a esa carta o evento para editarlo sin usar la clave global.',
-    creatorSlugLabel: 'Identificador (Slug URL)',
-    creatorPasswordLabel: 'Contraseña o token de acceso',
-    creatorConfirmPasswordLabel: 'Confirmar contraseña',
-    creatorUnlockBtn: 'Entrar como administrador',
-    creatorUnlockItemBtn: 'Desbloquear esta creación',
-    creatorSetPasswordBtn: 'Guardar y entrar',
+    headerClientAccessBtn: 'Acceso Cliente',
+    headerClientUnlockedBtn: 'Editor Activo',
+    clientAuthTitle: 'Acceso Cliente',
+    clientAuthDesc:
+      'Adquiere tu pase de estudio o ingresa tu clave única para desbloquear el editor completo (Amor/Aniversario, Fiesta Infantil y Celebración) y generar tu enlace y código QR.',
+    clientBuyAccessBtn: 'Comprar acceso ($19.99 CAD)',
+    clientOrDivider: 'o si ya tienes tu clave única',
+    clientAccessCodeLabel: 'Clave única de acceso',
+    clientAccessCodePlaceholder: 'FERGO-XXXX-XXXX',
+    clientVerifyBtn: 'Entrar al editor',
+    clientVerifyingBtn: 'Verificando...',
+    clientInvalidCodeError:
+      'Clave de acceso inválida. Verifica tu clave única e inténtalo nuevamente.',
+    clientConnectionError:
+      'No se pudo validar la clave con el servidor. Intenta de nuevo en unos segundos.',
+    clientThemeStarterHint: 'Crear nuevo proyecto por tema:',
+    clientCodesManagerTitle: 'Claves únicas de clientes (Admin)',
+    clientCodesLabelPlaceholder: 'Nombre del cliente / evento',
+    clientCodesCodePlaceholder: 'FERGO-XXXX-XXXX (mín. 6 caracteres)',
+    clientCodesCreateBtn: 'Asignar clave',
+    clientCodesEmpty: 'Aún no hay claves de cliente registradas.',
     creatorLogoutBtn: 'Cerrar sesión',
     creatorStudioTitle: 'Taller FerGo Studio QR',
     creatorNewLetterBtn: 'Nueva creación',
@@ -259,24 +269,29 @@ export const TRANSLATIONS: Record<SupportedLang, UITranslations> = {
     rsvpSuccessMsg: 'Merci ! Votre présence est bien enregistrée.',
     rsvpListTitle: 'Messages et confirmations',
     rsvpGuestsUnit: 'personnes',
-    footerCreatorButton: 'Créer / Éditer',
+    footerCreatorButton: 'Accès Client',
     footerNote: 'Studio Interactif QR',
-    creatorAuthTitle: 'Accès au Studio Créateur',
-    creatorAuthAdminTab: 'Administrateur',
-    creatorAuthItemTab: 'Clé de carte/événement',
-    creatorSetupTitle: 'Définir le mot de passe administrateur',
-    creatorSetupDesc:
-      'Définissez un mot de passe pour protéger la création et la gestion des cartes et invitations.',
-    creatorLoginDesc:
-      "Saisissez le mot de passe ou jeton administrateur vérifié côté serveur pour gérer toutes les créations.",
-    creatorItemLoginDesc:
-      "Saisissez l'identifiant (slug) et le mot de passe individuel de cette carte ou fête pour l'éditer.",
-    creatorSlugLabel: 'Identifiant (Slug URL)',
-    creatorPasswordLabel: "Mot de passe ou jeton d'accès",
-    creatorConfirmPasswordLabel: 'Confirmer le mot de passe',
-    creatorUnlockBtn: 'Entrer (Admin)',
-    creatorUnlockItemBtn: 'Déverrouiller cette création',
-    creatorSetPasswordBtn: 'Enregistrer et entrer',
+    headerClientAccessBtn: 'Accès Client',
+    headerClientUnlockedBtn: 'Éditeur Actif',
+    clientAuthTitle: 'Accès Client',
+    clientAuthDesc:
+      'Obtenez votre accès atelier ou saisissez votre clé unique pour déverrouiller l’éditeur complet (Amour/Anniversaire, Fête Enfant et Célébration) et générer votre lien et code QR.',
+    clientBuyAccessBtn: 'Acheter un accès ($19.99 CAD)',
+    clientOrDivider: 'ou si vous avez déjà votre clé unique',
+    clientAccessCodeLabel: 'Clé d’accès unique',
+    clientAccessCodePlaceholder: 'FERGO-XXXX-XXXX',
+    clientVerifyBtn: "Entrer dans l'éditeur",
+    clientVerifyingBtn: 'Vérification...',
+    clientInvalidCodeError:
+      'Clé d’accès invalide. Veuillez vérifier votre clé et réessayer.',
+    clientConnectionError:
+      'Impossible de vérifier la clé auprès du serveur. Veuillez réessayer.',
+    clientThemeStarterHint: 'Créer un nouveau projet par thème :',
+    clientCodesManagerTitle: 'Clés uniques clients (Admin)',
+    clientCodesLabelPlaceholder: 'Nom du client / événement',
+    clientCodesCodePlaceholder: 'FERGO-XXXX-XXXX (min. 6 caractères)',
+    clientCodesCreateBtn: 'Attribuer',
+    clientCodesEmpty: 'Aucune clé client enregistrée pour le moment.',
     creatorLogoutBtn: 'Déconnexion',
     creatorStudioTitle: 'Atelier FerGo Studio QR',
     creatorNewLetterBtn: 'Nouvelle création',
@@ -363,24 +378,29 @@ export const TRANSLATIONS: Record<SupportedLang, UITranslations> = {
     rsvpSuccessMsg: 'RSVP confirmed! We cannot wait to celebrate with you.',
     rsvpListTitle: 'Confirmed Guests & Wishes',
     rsvpGuestsUnit: 'guests',
-    footerCreatorButton: 'Create / Edit',
+    footerCreatorButton: 'Client Access',
     footerNote: 'Interactive QR Studio',
-    creatorAuthTitle: 'Creator Studio Access',
-    creatorAuthAdminTab: 'Administrator',
-    creatorAuthItemTab: 'Card / Event Password',
-    creatorSetupTitle: 'Set administrator password',
-    creatorSetupDesc:
-      'Create an access password to protect custom letter and invitation publishing.',
-    creatorLoginDesc:
-      'Enter your server-verified administrator password or access token to manage all creations.',
-    creatorItemLoginDesc:
-      'Enter the slug ID and individual edit password assigned to this specific card or event.',
-    creatorSlugLabel: 'Creation Slug ID',
-    creatorPasswordLabel: 'Password or access token',
-    creatorConfirmPasswordLabel: 'Confirm password',
-    creatorUnlockBtn: 'Sign in as Admin',
-    creatorUnlockItemBtn: 'Unlock this creation',
-    creatorSetPasswordBtn: 'Save & Enter',
+    headerClientAccessBtn: 'Client Access',
+    headerClientUnlockedBtn: 'Editor Active',
+    clientAuthTitle: 'Client Access',
+    clientAuthDesc:
+      'Purchase studio access or enter your unique key to unlock the full editor across all 3 themes (Love/Anniversary, Kids Party, and Celebration) and generate your shareable link & QR code.',
+    clientBuyAccessBtn: 'Buy access ($19.99 CAD)',
+    clientOrDivider: 'or if you already have your unique key',
+    clientAccessCodeLabel: 'Unique access key',
+    clientAccessCodePlaceholder: 'FERGO-XXXX-XXXX',
+    clientVerifyBtn: 'Enter editor',
+    clientVerifyingBtn: 'Verifying...',
+    clientInvalidCodeError:
+      'Invalid access key. Please check your unique key and try again.',
+    clientConnectionError:
+      'Unable to verify your key with the server. Please try again shortly.',
+    clientThemeStarterHint: 'Start a new creation by theme:',
+    clientCodesManagerTitle: 'Unique client keys (Admin)',
+    clientCodesLabelPlaceholder: 'Client or event label',
+    clientCodesCodePlaceholder: 'FERGO-XXXX-XXXX (min. 6 chars)',
+    clientCodesCreateBtn: 'Assign key',
+    clientCodesEmpty: 'No client keys registered yet.',
     creatorLogoutBtn: 'Sign out',
     creatorStudioTitle: 'FerGo Studio QR Workshop',
     creatorNewLetterBtn: 'New creation',

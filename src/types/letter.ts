@@ -60,6 +60,7 @@ export interface CreationData {
 export interface AuthStatusResponse {
   configured: boolean;
   mode: 'env' | 'claimed' | 'unclaimed';
+  hasClientCodes?: boolean;
 }
 
 const LOCAL_ASSET_REGEX = /^\/src\/assets\/images\/[a-zA-Z0-9_-]+\.jpg$/;

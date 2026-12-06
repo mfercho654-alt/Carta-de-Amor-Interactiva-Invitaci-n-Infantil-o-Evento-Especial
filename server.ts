@@ -32,6 +32,16 @@ interface PasswordHashStore {
   createdAt: string;
 }
 
+interface ClientCodeRecord {
+  id: string;
+  label: string;
+  email?: string;
+  salt: string;
+  hash: string;
+  stripeSessionHash?: string;
+  createdAt: string;
+}
+
 interface CreationRecord {
   id: string;
   theme: CreationTheme;
@@ -69,6 +79,7 @@ interface CreationRecord {
   rsvpEnabled: boolean;
   rsvpEntries: RsvpEntry[];
   editPasswordHash: PasswordHashStore | null;
+  ownerClientId?: string;
   isSample: boolean;
   updatedAt: string;
 }
@@ -79,6 +90,8 @@ type PublicCreationRecord = Omit<CreationRecord, 'editPasswordHash'> & {
 
 interface PersistedStore {
   adminCredential: PasswordHashStore | null;
+  clientCodes: ClientCodeRecord[];
+  claimedSessionHashes: string[];
   creations: Record<string, CreationRecord>;
   letters?: Record<string, Partial<CreationRecord>>;
 }
@@ -303,6 +316,7 @@ function normalizeCreation(raw: Partial<CreationRecord>, fallback: CreationRecor
       typeof raw.rsvpEnabled === 'boolean' ? raw.rsvpEnabled : fallback.rsvpEnabled,
     rsvpEntries: Array.isArray(raw.rsvpEntries) ? raw.rsvpEntries : fallback.rsvpEntries,
     editPasswordHash: raw.editPasswordHash ?? null,
+    ownerClientId: typeof raw.ownerClientId === 'string' ? raw.ownerClientId : undefined,
     honoreeName: typeof raw.honoreeName === 'string' ? raw.honoreeName : fallback.honoreeName,
     honoreeAge: typeof raw.honoreeAge === 'string' ? raw.honoreeAge : fallback.honoreeAge,
     eventVenue: typeof raw.eventVenue === 'string' ? raw.eventVenue : fallback.eventVenue,
@@ -321,6 +335,8 @@ function ensureStore(): PersistedStore {
   if (!fs.existsSync(STORE_FILE)) {
     const initial: PersistedStore = {
       adminCredential: null,
+      clientCodes: [],
+      claimedSessionHashes: [],
       creations: {
         [SAMPLE_LOVE.id]: SAMPLE_LOVE,
         [SAMPLE_KIDS.id]: SAMPLE_KIDS,
@@ -358,13 +374,34 @@ function ensureStore(): PersistedStore {
       }
     }
 
+    const clientCodes = Array.isArray(parsed.clientCodes)
+      ? parsed.clientCodes.filter(
+          (item): item is ClientCodeRecord =>
+            Boolean(
+              item &&
+                typeof item.id === 'string' &&
+                typeof item.label === 'string' &&
+                typeof item.salt === 'string' &&
+                typeof item.hash === 'string',
+            ),
+        )
+      : [];
+
+    const claimedSessionHashes = Array.isArray(parsed.claimedSessionHashes)
+      ? parsed.claimedSessionHashes.filter((h): h is string => typeof h === 'string')
+      : [];
+
     return {
       adminCredential: parsed.adminCredential ?? null,
+      clientCodes,
+      claimedSessionHashes,
       creations,
     };
   } catch {
     return {
       adminCredential: null,
+      clientCodes: [],
+      claimedSessionHashes: [],
       creations: {
         [SAMPLE_LOVE.id]: SAMPLE_LOVE,
         [SAMPLE_KIDS.id]: SAMPLE_KIDS,
@@ -399,10 +436,42 @@ function toPublicCreation(record: CreationRecord): PublicCreationRecord {
   };
 }
 
-function getEnvSecrets(): {adminPassword: string; creatorToken: string} {
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+interface EnvClientCode {
+  id: string;
+  label: string;
+  email?: string;
+  code: string;
+}
+
+function getEnvSecrets(): {
+  adminPassword: string;
+  creatorToken: string;
+  clientAccessCodes: EnvClientCode[];
+} {
+  const rawList = (process.env.CLIENT_ACCESS_CODES || '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+  const clientAccessCodes: EnvClientCode[] = rawList.map((entry) => {
+    const sepIdx = entry.indexOf(':');
+    if (sepIdx > 0 && sepIdx < entry.length - 1) {
+      const left = entry.slice(0, sepIdx).trim();
+      const code = entry.slice(sepIdx + 1).trim();
+      const email = EMAIL_REGEX.test(left.toLowerCase()) ? left.toLowerCase() : undefined;
+      const id = `env-${crypto.createHash('sha256').update(left + ':' + code).digest('hex').slice(0, 12)}`;
+      return {id, label: left, email, code};
+    }
+    const id = `env-${crypto.createHash('sha256').update(entry).digest('hex').slice(0, 12)}`;
+    return {id, label: 'Cliente', code: entry};
+  });
+
   return {
     adminPassword: process.env.ADMIN_PASSWORD?.trim() || '',
     creatorToken: process.env.CREATOR_ACCESS_TOKEN?.trim() || '',
+    clientAccessCodes,
   };
 }
 
@@ -422,7 +491,10 @@ function hashPassword(password: string): PasswordHashStore {
   };
 }
 
-function verifyStoredPassword(password: string, cred: PasswordHashStore): boolean {
+function verifyStoredPassword(
+  password: string,
+  cred: Pick<PasswordHashStore, 'salt' | 'hash'>,
+): boolean {
   const derived = crypto.scryptSync(password, cred.salt, 64);
   const stored = Buffer.from(cred.hash, 'hex');
   if (derived.length !== stored.length) {
@@ -432,16 +504,21 @@ function verifyStoredPassword(password: string, cred: PasswordHashStore): boolea
 }
 
 interface TokenClaims {
-  role: 'admin' | 'item';
+  role: 'admin' | 'client' | 'item';
+  clientId?: string;
   scopeId?: string;
   iat: number;
   exp: number;
 }
 
-function issueSessionToken(role: 'admin' | 'item', scopeId?: string): string {
+function issueSessionToken(
+  role: 'admin' | 'client' | 'item',
+  opts?: {clientId?: string; scopeId?: string},
+): string {
   const payload: TokenClaims = {
     role,
-    ...(scopeId ? {scopeId} : {}),
+    ...(opts?.clientId ? {clientId: opts.clientId} : {}),
+    ...(opts?.scopeId ? {scopeId: opts.scopeId} : {}),
     iat: Date.now(),
     exp: Date.now() + 12 * 60 * 60 * 1000,
   };
@@ -473,7 +550,10 @@ function verifySessionToken(token: string): TokenClaims | null {
     const payload = JSON.parse(
       Buffer.from(encodedPayload, 'base64url').toString('utf8'),
     ) as Partial<TokenClaims>;
-    if (payload.role !== 'admin' && payload.role !== 'item') {
+    if (payload.role !== 'admin' && payload.role !== 'client' && payload.role !== 'item') {
+      return null;
+    }
+    if (payload.role === 'client' && typeof payload.clientId !== 'string') {
       return null;
     }
     if (typeof payload.exp !== 'number' || Date.now() > payload.exp) {
@@ -773,6 +853,7 @@ function validateAndSanitizeCreation(
     rsvpEnabled: Boolean(body.rsvpEnabled),
     rsvpEntries: existing?.rsvpEntries ?? [],
     editPasswordHash: nextEditPasswordHash,
+    ownerClientId: existing?.ownerClientId,
     isSample: Boolean(SAMPLES_BY_ID[id]) && Boolean(existing?.isSample),
     updatedAt: new Date().toISOString(),
   };
@@ -790,47 +871,98 @@ async function startServer(): Promise<void> {
 
   app.use(express.json({limit: '120kb'}));
 
-  // Admin auth status
+  // Auth status
   app.get('/api/auth/status', (_req, res) => {
-    const {adminPassword, creatorToken} = getEnvSecrets();
-    if (adminPassword || creatorToken) {
-      res.json({configured: true, mode: 'env'});
-      return;
-    }
-    if (store.adminCredential) {
-      res.json({configured: true, mode: 'claimed'});
-      return;
-    }
-    res.json({configured: false, mode: 'unclaimed'});
+    const {adminPassword, creatorToken, clientAccessCodes} = getEnvSecrets();
+    const hasClientCodes = clientAccessCodes.length > 0 || store.clientCodes.length > 0;
+    res.json({
+      configured: Boolean(adminPassword || creatorToken || store.adminCredential || hasClientCodes),
+      mode: adminPassword || creatorToken ? 'env' : store.adminCredential ? 'claimed' : 'unclaimed',
+      hasClientCodes,
+    });
   });
 
-  // One-time admin password claim when env secrets are not configured
-  app.post('/api/auth/setup', (req, res) => {
+  // Verify unique client / creator access key (POST /api/verify-code)
+  app.post('/api/verify-code', (req, res) => {
     const ip = req.ip || 'unknown';
-    if (!checkRateLimit(`setup:${ip}`, 15)) {
-      res.status(429).json({error: 'Too many attempts. Please wait a few minutes.'});
-      return;
-    }
-    const {adminPassword, creatorToken} = getEnvSecrets();
-    if (adminPassword || creatorToken) {
-      res.status(409).json({
-        error: 'Creator access is already configured via server environment secrets.',
+    if (!checkRateLimit(`verify-code:${ip}`, 15)) {
+      res.status(429).json({
+        valid: false,
+        error: 'Demasiados intentos. Espera unos minutos antes de intentar nuevamente.',
       });
       return;
     }
-    if (store.adminCredential) {
-      res.status(409).json({error: 'Admin password has already been claimed.'});
+
+    const rawCode =
+      typeof req.body?.code === 'string'
+        ? req.body.code.trim()
+        : typeof req.body?.password === 'string'
+          ? req.body.password.trim()
+          : '';
+
+    if (!rawCode || rawCode.length > 128) {
+      res.status(400).json({
+        valid: false,
+        error: 'Ingresa tu clave única de acceso (ejemplo: FERGO-XXXX-XXXX).',
+      });
       return;
     }
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (password.length < 8 || password.length > 128) {
-      res.status(400).json({error: 'Password must be between 8 and 128 characters.'});
+
+    const {adminPassword, creatorToken, clientAccessCodes} = getEnvSecrets();
+
+    // 1. Check server-side administrator password / token
+    if (adminPassword && timingSafeEqualString(rawCode, adminPassword)) {
+      const token = issueSessionToken('admin');
+      res.json({valid: true, token, role: 'admin', clientLabel: 'Admin'});
       return;
     }
-    store.adminCredential = hashPassword(password);
-    persistStore();
-    const token = issueSessionToken('admin');
-    res.status(201).json({token, role: 'admin'});
+    if (creatorToken && timingSafeEqualString(rawCode, creatorToken)) {
+      const token = issueSessionToken('admin');
+      res.json({valid: true, token, role: 'admin', clientLabel: 'Admin'});
+      return;
+    }
+    if (!adminPassword && !creatorToken && store.adminCredential) {
+      if (verifyStoredPassword(rawCode, store.adminCredential)) {
+        const token = issueSessionToken('admin');
+        res.json({valid: true, token, role: 'admin', clientLabel: 'Admin'});
+        return;
+      }
+    }
+
+    // 2. Check server-configured unique client keys in env (CLIENT_ACCESS_CODES)
+    for (const envClient of clientAccessCodes) {
+      if (timingSafeEqualString(rawCode, envClient.code)) {
+        const token = issueSessionToken('client', {clientId: envClient.id});
+        res.json({
+          valid: true,
+          token,
+          role: 'client',
+          clientId: envClient.id,
+          clientLabel: envClient.label,
+        });
+        return;
+      }
+    }
+
+    // 3. Check persisted per-client hashed keys
+    for (const clientRec of store.clientCodes) {
+      if (verifyStoredPassword(rawCode, clientRec)) {
+        const token = issueSessionToken('client', {clientId: clientRec.id});
+        res.json({
+          valid: true,
+          token,
+          role: 'client',
+          clientId: clientRec.id,
+          clientLabel: clientRec.label,
+        });
+        return;
+      }
+    }
+
+    res.status(401).json({
+      valid: false,
+      error: 'Clave de acceso inválida. Verifica tu clave e inténtalo nuevamente.',
+    });
   });
 
   // Global admin login
@@ -893,13 +1025,77 @@ async function startServer(): Promise<void> {
       res.status(401).json({error: 'Invalid edit password for this creation.'});
       return;
     }
-    const token = issueSessionToken('item', slug);
+    const token = issueSessionToken('item', {scopeId: slug});
     res.json({
       token,
       role: 'item',
       scopeId: slug,
       creation: toPublicCreation(found),
     });
+  });
+
+  // Admin only: List unique client access accounts (never exposes hashes/salts)
+  app.get('/api/client-codes', requireAdminAuth, (_req, res) => {
+    const clientCodes = store.clientCodes.map((c) => ({
+      id: c.id,
+      label: c.email ? `${c.label} (${c.email})` : c.label,
+      createdAt: c.createdAt,
+    }));
+    res.json({clientCodes});
+  });
+
+  // Admin only: Create a unique per-client password
+  app.post('/api/client-codes', requireAdminAuth, (req, res) => {
+    try {
+      const label = sanitizeText(req.body?.label, 80, 'label');
+      const rawEmail =
+        typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      if (rawEmail && (!EMAIL_REGEX.test(rawEmail) || rawEmail.length > 160)) {
+        res.status(400).json({error: 'El correo del cliente no es válido.'});
+        return;
+      }
+      const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+      if (rawCode.length < 6 || rawCode.length > 128) {
+        res.status(400).json({
+          error: 'La clave del cliente debe tener entre 6 y 128 caracteres.',
+        });
+        return;
+      }
+      const hashed = hashPassword(rawCode);
+      const record: ClientCodeRecord = {
+        id: `cli-${crypto.randomBytes(6).toString('hex')}`,
+        label,
+        ...(rawEmail ? {email: rawEmail} : {}),
+        salt: hashed.salt,
+        hash: hashed.hash,
+        createdAt: hashed.createdAt,
+      };
+      store.clientCodes = [record, ...store.clientCodes];
+      persistStore();
+      res.status(201).json({
+        clientCode: {
+          id: record.id,
+          label: record.email ? `${record.label} (${record.email})` : record.label,
+          createdAt: record.createdAt,
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid client key input';
+      res.status(400).json({error: msg});
+    }
+  });
+
+  // Admin only: Revoke a unique per-client password
+  app.delete('/api/client-codes/:id', requireAdminAuth, (req, res) => {
+    const id = (req.params.id || '').trim();
+    const before = store.clientCodes.length;
+    store.clientCodes = store.clientCodes.filter((c) => c.id !== id);
+    if (store.clientCodes.length === before) {
+      res.status(404).json({error: 'Client code not found'});
+      return;
+    }
+    persistStore();
+    res.json({deleted: true});
   });
 
   // Public single creation retrieval (or by theme sample)
@@ -975,21 +1171,38 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Protected (Admin only): List all creations
-  app.get('/api/creations', requireAdminAuth, (_req, res) => {
+  // Protected (Admin or verified Client): List creations
+  app.get('/api/creations', (req, res) => {
+    const claims = resolveAuthContext(req);
+    if (!claims || (claims.role !== 'admin' && claims.role !== 'client')) {
+      res.status(401).json({error: 'Authentication required'});
+      return;
+    }
     const list = Object.values(store.creations)
+      .filter((item) => {
+        if (claims.role === 'admin') return true;
+        return item.isSample || item.ownerClientId === claims.clientId;
+      })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(toPublicCreation);
     res.json({creations: list});
   });
 
-  // Protected (Admin only): Create new creation (with optional individual editPassword)
-  app.post('/api/creations', requireAdminAuth, (req, res) => {
+  // Protected (Admin or verified Client): Create new creation
+  app.post('/api/creations', (req, res) => {
+    const claims = resolveAuthContext(req);
+    if (!claims || (claims.role !== 'admin' && claims.role !== 'client')) {
+      res.status(401).json({error: 'Authentication required'});
+      return;
+    }
     try {
       const sanitized = validateAndSanitizeCreation(req.body, null);
       if (store.creations[sanitized.id]) {
         res.status(409).json({error: 'A creation with this slug ID already exists.'});
         return;
+      }
+      if (claims.role === 'client' && claims.clientId) {
+        sanitized.ownerClientId = claims.clientId;
       }
       store.creations[sanitized.id] = sanitized;
       persistStore();
@@ -1000,7 +1213,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Protected (Admin OR matching per-item edit token): Update existing creation
+  // Protected (Admin OR matching Client owner OR matching per-item edit token): Update creation
   app.put('/api/creations/:id', (req, res) => {
     const slug = (req.params.id || '').trim().toLowerCase();
     if (!SLUG_REGEX.test(slug)) {
@@ -1012,18 +1225,25 @@ async function startServer(): Promise<void> {
       res.status(401).json({error: 'Authentication required'});
       return;
     }
+    const existing = store.creations[slug] || null;
     const isAdmin = claims.role === 'admin';
     const isScopedOwner = claims.role === 'item' && claims.scopeId === slug;
-    if (!isAdmin && !isScopedOwner) {
+    const isClientOwner =
+      claims.role === 'client' &&
+      Boolean(existing && !existing.isSample && existing.ownerClientId === claims.clientId);
+
+    if (!isAdmin && !isScopedOwner && !isClientOwner) {
       res.status(403).json({error: 'Not authorized to edit this creation'});
       return;
     }
 
-    const existing = store.creations[slug] || null;
     try {
       const sanitized = validateAndSanitizeCreation(req.body, existing, slug);
       if (SAMPLES_BY_ID[slug]) {
         sanitized.isSample = true;
+      }
+      if (claims.role === 'client' && claims.clientId && !sanitized.isSample) {
+        sanitized.ownerClientId = claims.clientId;
       }
       store.creations[slug] = sanitized;
       persistStore();
@@ -1034,19 +1254,32 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Protected (Admin only): Delete custom creation
-  app.delete('/api/creations/:id', requireAdminAuth, (req, res) => {
+  // Protected (Admin or matching Client owner): Delete custom creation
+  app.delete('/api/creations/:id', (req, res) => {
     const slug = (req.params.id || '').trim().toLowerCase();
     if (!SLUG_REGEX.test(slug)) {
       res.status(400).json({error: 'Invalid creation identifier'});
+      return;
+    }
+    const claims = resolveAuthContext(req);
+    if (!claims) {
+      res.status(401).json({error: 'Authentication required'});
       return;
     }
     if (SAMPLES_BY_ID[slug]) {
       res.status(400).json({error: 'Cannot delete built-in sample creations.'});
       return;
     }
-    if (!store.creations[slug]) {
+    const existing = store.creations[slug];
+    if (!existing) {
       res.status(404).json({error: 'Creation not found'});
+      return;
+    }
+    const isAdmin = claims.role === 'admin';
+    const isClientOwner =
+      claims.role === 'client' && existing.ownerClientId === claims.clientId;
+    if (!isAdmin && !isClientOwner) {
+      res.status(403).json({error: 'Not authorized to delete this creation'});
       return;
     }
     delete store.creations[slug];
